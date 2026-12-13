@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Bản đồ tàu</title>
+<link rel="stylesheet" href="/leaflet.css">
+<style>
+html,body{height:100%;margin:0;overflow:hidden}
+body{font:14px Roboto,system-ui,sans-serif;color:#202124}
+#map{position:fixed;inset:0;background:#aad3df}
+.pl{white-space:nowrap;font:600 11px system-ui;color:#333;text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 3px #fff}
+.pl i{position:absolute;left:-3px;top:-3px;width:6px;height:6px;border-radius:50%;background:#444}
+.pl span{position:absolute;left:6px;top:-8px}
+.pl.ar span{left:0;transform:translate(-50%,-50%);font-style:italic;font-weight:500;color:#2b6f94}
+.pl.ar i{display:none}
+.box{position:fixed;z-index:1100;background:#fff;box-shadow:0 1px 5px #0005}
+#top{top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;max-width:420px;border-radius:26px;padding:10px 16px;display:flex;align-items:center;gap:10px}
+#led{width:10px;height:10px;border-radius:50%;background:#d93025;flex:none}
+#top b{font-weight:500;font-size:16px;flex:1}#st{color:#5f6368;font-size:12px}
+.side{position:fixed;z-index:1100;right:10px;top:calc(70px + env(safe-area-inset-top));display:flex;flex-direction:column;gap:8px}
+.side button{width:46px;height:46px;border:0;border-radius:50%;background:#fff;color:#444;font-size:12px;box-shadow:0 1px 5px #0005}
+.side button.on{background:#1a73e8;color:#fff}
+#sheet{left:0;right:0;bottom:0;max-width:440px;border-radius:18px 18px 0 0;padding:6px 16px calc(12px + env(safe-area-inset-bottom))}
+#grip{display:block;width:100%;border:0;background:none;padding:4px;color:#5f6368;font-size:12px}
+#grip:before{content:"";display:block;width:36px;height:4px;border-radius:2px;background:#dadce0;margin:0 auto 4px}
+#spd{position:absolute;left:12px;top:-86px;width:74px;height:74px;border-radius:50%;background:#fff;box-shadow:0 1px 5px #0005;text-align:center}
+#spd b{display:block;font-size:28px;margin-top:12px;line-height:30px}#spd span{font-size:11px;color:#5f6368}
+.row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0}
+.row small{display:block;color:#5f6368;font-size:11px}.row b{font-size:17px;font-weight:500}
+#pos{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:8px 0}
+#pos button{border:1px solid #dadce0;background:#fff;color:#1a73e8;border-radius:16px;padding:6px 12px}
+canvas#ch{width:100%;height:70px;display:block}
+.min #more{display:none}
+a{color:#1a73e8}
+.nav{width:36px;height:36px;border-radius:50%;background:#4285f433;display:flex;align-items:center;justify-content:center}
+.leaflet-bottom{display:none}
+.leaflet-bottom.leaflet-left{display:block;top:calc(62px + env(safe-area-inset-top));bottom:auto}
+</style>
+<div id="map"></div>
+<div id="top" class="box"><span id="led"></span><b>Tàu 01</b><span id="st">Đang kết nối…</span></div>
+<div class="side">
+<button id="ly" aria-label="Đổi lớp bản đồ">Lớp</button>
+<button id="fl" aria-label="Bám theo tàu">Bám</button>
+<button id="al" aria-label="Xem toàn tuyến">Tuyến</button>
+<button id="zi" aria-label="Phóng to">＋</button>
+<button id="zo" aria-label="Thu nhỏ">－</button>
+</div>
+<div id="sheet" class="box">
+<div id="spd"><b id="sp">--</b><span>km/h</span></div>
+<button id="grip">Chi tiết</button>
+<div class="row">
+<div><small>Gia tốc chuyển động</small><b id="ac">--</b></div>
+<div><small>Quãng đường</small><b id="km">0 m</b></div>
+<div><small>Tốc độ lớn nhất</small><b id="mx">0 km/h</b></div>
+</div>
+<div id="pos"><div><small>Vị trí</small><br><b id="ad">Chưa có GPS</b><br><small id="ll"></small></div><button id="cp">Sao chép</button></div>
+<div id="more">
+<canvas id="ch"></canvas>
+<small><span style="color:#1a73e8">━ Vận tốc</span> &nbsp; <span style="color:#e8710a">━ Gia tốc</span> (60 giây gần nhất)</small>
+<div class="row">
+<div><small>Gia tốc MPU</small><b id="am">--</b></div>
+<div><small>Vệ tinh dùng/thấy</small><b id="sv">--</b></div>
+<div><small>HDOP</small><b id="hd">--</b></div>
+</div>
+<div id="xyz"></div>
+<p>Giờ VN <span id="tm">-</span>, đã ghi <span id="n">0</span> mẫu<br>
+<a href="/log.csv">Tải CSV</a> &nbsp; <a href="/clear" onclick="return confirm('Xóa dữ liệu đã ghi?')">Xóa dữ liệu</a></p>
+</div>
+</div>
+<script src="/leaflet.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const map=L.map('map',{zoomControl:false,minZoom:2,maxZoom:19,preferCanvas:true}).setView([16,106],5);
+map.attributionControl.setPrefix(false).setPosition('bottomleft');
+map.createPane('world').style.zIndex=150;
+/* Bản đồ ngoại tuyến (nằm sẵn trong ESP32): hiện khi điện thoại không có Internet để tải ô bản đồ.
+   Lớp 1: thế giới đơn giản. Lớp 2: Việt Nam chi tiết (bờ biển, tỉnh, quốc lộ, sông, thành phố). */
+map.createPane('vn').style.zIndex=160;map.createPane('vnl').style.zIndex=165;
+const dec=(a,q)=>{let x=a[0],y=a[1];const o=[[y/q,x/q]];
+ for(let i=2;i<a.length;i+=2){x+=a[i];y+=a[i+1];o.push([y/q,x/q])}return o};
+const loadWorld=()=>fetch('/world.bin').then(r=>r.json()).then(j=>{W=j;const q=j.q,rn=L.canvas({pane:'world'});
+ j.r.forEach(a=>L.polygon(dec(a,q),{renderer:rn,pane:'world',interactive:false,weight:.8,color:'#8aa39a',fillColor:'#e8eadf',fillOpacity:1}).addTo(map))}).catch(()=>{});
+const pls=[];let W,V;
+/* Che phan ngoai Viet Nam: nuoc khac chi con duong bien; phan trong VN duoc khoet de hien ban do chi tiet */
+function mask(){if(!W)return;
+ const R=W.r.map(a=>dec(a,W.q)),VN=R[W.vn[0]];
+ map.createPane('mask').style.zIndex=250;
+ const G=L.GridLayer.extend({createTile(c){const t=document.createElement('canvas');t.width=t.height=256;
+  const x=t.getContext('2d'),S=256*Math.pow(2,c.z),ox=c.x*256,oy=c.y*256;
+  const P=p=>[(p[1]+180)/360*S-ox,(.5-Math.log(Math.tan(Math.PI/4+p[0]*Math.PI/360))/(2*Math.PI))*S-oy];
+  const path=r=>{r.forEach((p,i)=>{const q=P(p);i?x.lineTo(q[0],q[1]):x.moveTo(q[0],q[1])});x.closePath()};
+  x.fillStyle='#90daee';x.fillRect(0,0,256,256);
+  x.fillStyle='#f5f3f3';x.strokeStyle='#80868b';x.lineWidth=1;
+  R.forEach((r,i)=>{x.beginPath();path(r);x.fill();if(i!=W.vn[0])x.stroke()});
+  x.globalCompositeOperation='destination-out';
+  x.beginPath();path(VN);x.fill();
+  x.lineJoin='round';x.lineWidth=Math.max(2,12000*Math.pow(2,c.z)/150470);x.stroke();
+  [[15.3,17.3,110.8,113.2],[6.3,12,111.3,116.3]].forEach(b=>{const a=P([b[1],b[2]]),d=P([b[0],b[3]]);x.fillRect(a[0],a[1],d[0]-a[0],d[1]-a[1])});
+  return t}});
+ new G({pane:'mask',noWrap:true}).addTo(map);}
+function showPl(){const z=map.getZoom();pls.forEach(p=>{const on=z>=p.z&&z<=p.x;
+ if(on&&!map.hasLayer(p.m))p.m.addTo(map);else if(!on&&map.hasLayer(p.m))map.removeLayer(p.m)})}
+const loadVn=()=>fetch('/vn.bin').then(r=>r.json()).then(j=>{V=j;const q=j.q,rn=L.canvas({pane:'vn'}),o={renderer:rn,pane:'vn',interactive:false};
+ j.land.forEach(a=>L.polygon(dec(a,q),{...o,weight:.8,color:'#a9b4ae',fillColor:'#f2efe9',fillOpacity:1}).addTo(map));
+ const ml=(k,s)=>L.polyline(j[k].map(a=>dec(a,q)),{...o,lineCap:'round',lineJoin:'round',...s}).addTo(map);
+ ml('prov',{color:'#cdbfdc',weight:1});ml('riv',{color:'#7fb3d5',weight:1.6});
+ ml('road',{color:'#f0a050',weight:1.6});ml('brd',{color:'#8b6fa8',weight:1.6,dashArray:'6 4'});
+ j.pl.forEach(p=>{const r=p[3],f=p[4],z=f>=2?r:(!f||r<=2?5:r<=4?6:r<=6?7:8);
+  const m=L.marker([p[2]/q,p[1]/q],{pane:'vnl',interactive:false,keyboard:false,
+   icon:L.divIcon({className:f==3?'pl ar':'pl',html:'<i></i><span>'+p[0]+'</span>',iconSize:[0,0]})});
+  pls.push({m,z,x:f==3?8:99,n:p[0],f})});
+ showPl()}).catch(()=>{});
+map.on('zoomend',showPl);
+/* ESP32 chi phuc vu vai ket noi cung luc: de so lieu hien truoc, roi moi nap ban do ngoai tuyen lan luot */
+setTimeout(()=>loadWorld().then(mask).then(loadVn),1200);
+
+const T=[
+ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:19,attribution:'Tiles © Esri'}),
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {maxZoom:19,attribution:'© OpenStreetMap contributors'}),
+ L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  {maxZoom:19,attribution:'Tiles © Esri'})
+];
+let cur=0;T[0].addTo(map);
+$('ly').onclick=()=>{map.removeLayer(T[cur]);cur=(cur+1)%T.length;T[cur].addTo(map)};
+$('zi').onclick=()=>map.zoomIn();$('zo').onclick=()=>map.zoomOut();
+$('sheet').classList.add('min');
+$('grip').onclick=()=>{const m=$('sheet').classList.toggle('min');$('grip').textContent=m?'Chi tiết':'Thu gọn';draw()};
+
+let trail=[],follow=true,first=true,prev=null,max=0,dist=0,hist=[],here=null,mk=null,head=0,start=null;
+const opt={lineCap:'round',lineJoin:'round'};
+const casing=L.polyline([],{...opt,color:'#0b57d0',weight:9}).addTo(map);
+const line=L.polyline([],{...opt,color:'#4c8df6',weight:5}).addTo(map);
+const len=m=>m<1000?Math.round(m)+' m':(m/1000).toFixed(2)+' km';
+function setTrail(){casing.setLatLngs(trail);line.setLatLngs(trail);
+ if(trail.length&&!start)start=L.circleMarker(trail[0],{radius:7,color:'#202124',weight:3,fillColor:'#fff',fillOpacity:1}).addTo(map).bindTooltip('Điểm bắt đầu')}
+function add(p,m){const l=trail[trail.length-1];
+ if(l){const d=map.distance(l,p);if(d<(m||3))return;dist+=d;
+  head=Math.atan2((p[1]-l[1])*Math.cos(p[0]*Math.PI/180),p[0]-l[0])*180/Math.PI}
+ trail.push(p);setTrail();$('km').textContent=len(dist)}
+function marker(p){
+ const icon=L.divIcon({className:'',iconSize:[36,36],html:'<div class="nav"><svg width="26" height="26" viewBox="0 0 24 24" style="transform:rotate('+head+'deg)"><path d="M12 2 20 21 12 17 4 21Z" fill="#1a73e8" stroke="#fff" stroke-width="2"/></svg></div>'});
+ if(mk)mk.setLatLng(p).setIcon(icon);else mk=L.marker(p,{icon,keyboard:false}).addTo(map)}
+function ui(){$('fl').classList.toggle('on',follow)}
+map.on('dragstart',()=>{follow=false;ui()});
+$('fl').onclick=()=>{follow=!follow;ui();if(follow&&here)map.setView(here,Math.max(map.getZoom(),16))};
+$('al').onclick=()=>{follow=false;ui();if(trail.length>1)map.fitBounds(trail,{padding:[60,60],maxZoom:17});else if(here)map.setView(here,15)};
+$('cp').onclick=()=>{if(!here)return;const t=document.createElement('textarea');t.value=here.join(', ');document.body.appendChild(t);t.select();
+ const ok=document.execCommand('copy');t.remove();$('cp').textContent=ok?'Đã chép':'Không chép được';setTimeout(()=>$('cp').textContent='Sao chép',1500)};
+
+function draw(){const c=$('ch'),w=c.clientWidth,h=70;if(!w)return;c.width=w;c.height=h;const x=c.getContext('2d');
+ const plot=(k,color,lo,hi)=>{x.strokeStyle=color;x.lineWidth=2;x.beginPath();let pen=false;
+  hist.forEach((s,i)=>{if(!s){pen=false;return}const X=i*w/59,Y=h-3-(s[k]-lo)/(hi-lo)*(h-6);pen?x.lineTo(X,Y):x.moveTo(X,Y);pen=true});x.stroke()};
+ x.fillStyle='#dadce0';x.fillRect(0,h/2,w,1);
+ const v=Math.max(10,...hist.map(s=>s?s[0]:0)),a=Math.max(1,...hist.map(s=>s?Math.abs(s[1]):0));
+ plot(0,'#1a73e8',0,v);plot(1,'#e8710a',-a,a)}
+
+let gp=null,gt=0;
+function near(p){let b=null,e=1e9;pls.forEach(q=>{if(q.f==3)return;const d=map.distance(p,q.m.getLatLng());if(d<e){e=d;b=q}});
+ return b?(e<1500?'Gần ':'Cách ')+b.n+(e<1500?'':' '+(e/1000).toFixed(1)+' km'):'Chưa rõ địa điểm'}
+function place(p){if(!gp)$('ad').textContent=near(p);
+ if(gp&&map.distance(gp,p)<30||Date.now()-gt<10000)return;gp=p;gt=Date.now();
+ fetch('https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&accept-language=vi&lat='+p[0]+'&lon='+p[1],{signal:AbortSignal.timeout?AbortSignal.timeout(5000):undefined})
+ .then(r=>r.json()).then(j=>{const a=j.address||{};
+  const t=[(a.house_number?a.house_number+' ':'')+(a.road||a.amenity||a.building||''),a.quarter||a.suburb||a.neighbourhood||a.village,a.city_district||a.county||a.district,a.city||a.state].filter(Boolean).join(', ');
+  $('ad').textContent=t||j.display_name||near(p)}).catch(()=>{$('ad').textContent=near(p)})}
+let busy=false;
+async function tick(){if(busy)return;busy=true;try{
+ const r=await fetch('/data',{signal:AbortSignal.timeout?AbortSignal.timeout(4000):undefined}),d=await r.json();
+ $('led').style.background=d.status=='ok'?'#188038':d.status=='warn'?'#f9ab00':'#d93025';
+ $('st').textContent=d.status=='ok'?'GPS tốt':d.status=='warn'?'GPS yếu':'Chưa có GPS';
+ $('am').textContent=d.amag.toFixed(2)+' m/s²';$('xyz').textContent='Trục X '+d.acc[0]+', Y '+d.acc[1]+', Z '+d.acc[2]+' m/s²';
+ $('sv').textContent=d.sats+'/'+d.inview;$('hd').textContent=d.hdop.toFixed(1);$('tm').textContent=d.vn;$('n').textContent=d.n;
+ if(d.fix){const now=Date.now(),mv=d.status=='ok'&&d.speed>=1.0,v=mv?d.speed*3.6:0;let a=0;
+  if(prev&&now-prev.t<3000)a=(v/3.6-prev.v)/((now-prev.t)/1000);
+  prev={v:v/3.6,t:now};max=Math.max(max,v);
+  if(mv||!here){here=[d.lat,d.lon];if(mv)add(here);marker(here);place(here);
+   if(first){first=false;map.setView(here,16);ui()}else if(follow)map.panTo(here)}
+  $('sp').textContent=v.toFixed(0);$('mx').textContent=max.toFixed(1)+' km/h';
+  $('ac').textContent=(a>0?'+':'')+a.toFixed(2)+' m/s²';
+  $('ll').textContent=here[0].toFixed(6)+', '+here[1].toFixed(6);
+  hist.push([v,a])
+ }else{prev=null;hist.push(null);$('sp').textContent='--';$('ac').textContent='--'}
+ if(hist.length>60)hist.shift();draw()
+}catch(e){$('st').textContent='Mất kết nối';$('led').style.background='#d93025';prev=null}busy=false}
+ui();
+fetch('/track').then(r=>r.json()).then(a=>{a.forEach(p=>add([p[1]/1e6,p[0]/1e6],10))}).catch(()=>{}).then(()=>{tick();setInterval(tick,1000)});
+</script>
+</html>
